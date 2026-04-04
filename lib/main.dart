@@ -1,125 +1,212 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:developer';
+import 'dart:io';
+
+import 'package:alarm/alarm.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+// import 'package:flutter_background_service/flutter_background_service.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:get/get.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:leadmanagementsystem/constants/constants.dart';
+import 'package:leadmanagementsystem/controllers/location_controller.dart';
+import 'package:leadmanagementsystem/controllers/project_controller.dart';
+import 'package:leadmanagementsystem/firebase_options.dart';
+import 'package:leadmanagementsystem/services/firbase_messaging_service.dart';
+
+import 'package:leadmanagementsystem/services/custom_get_request.dart';
+import 'package:leadmanagementsystem/services/custom_post_request.dart';
+import 'package:leadmanagementsystem/constants/size_config.dart';
+import 'package:leadmanagementsystem/storage/login_storage.dart';
+import 'screens/splash_screen.dart';
+// umairbhutta161@gmail.com
+//123456
+
+//asmahsan@gmail.com
+//123456
+
+// @pragma('vm:entry-point')
+// onStart(ServiceInstance service) async {
+//   log("onStart is fired for background service ........");
+//   getRequest = CustomGetRequest();
+//   postRequest = CustomPostRequest();
+//   await Hive.initFlutter();
+//   await Hive.openBox('login_hive');
+//   loginStorage = LoginStorage();
+
+//   if (loginStorage.getUserId() == null) {
+//     return;
+//   }
+
+//   log("onStart fired ........");
+
+//   if (service is AndroidServiceInstance) {
+//     service.on('setAsForeground').listen((event) {
+//       service.setAsForegroundService();
+//     });
+
+//     service.on('setAsBackground').listen((event) {
+//       service.setAsBackgroundService();
+//     });
+//   }
+
+//   if (service is IOSServiceInstance) {}
+
+//   service.on('stopService').listen((event) {
+//     service.stopSelf();
+//   });
+
+//   // bring to foreground
+//   Timer.periodic(const Duration(minutes: 10), (timer) async {
+//     if (service is AndroidServiceInstance) {
+//       AndroidNotificationDetails androidPlatformChannelSpecifics =
+//           const AndroidNotificationDetails(notificationId, notificationDesc,
+//               importance: Importance.max,
+//               priority: Priority.high,
+//               showWhen: false,
+//               icon: '@mipmap/ic_launcher');
+//       if (await service.isForegroundService()) {
+//         await flutterLocalNotificationsPlugin.show(
+//           0,
+//           '$appName - Location Service',
+//           'Tracking your location to improve task updates and management.',
+//           NotificationDetails(android: androidPlatformChannelSpecifics),
+//         );
+//         if (!Get.isRegistered<LocationController>()) {
+//           locationController = Get.put(LocationController());
+//         }
+//         locationController.updateWorkerLocation();
+//       }
+//     }
+
+//     if (service is IOSServiceInstance) {
+//       DarwinNotificationDetails iosPlatformChannelSpecifics =
+//           const DarwinNotificationDetails(
+//         presentAlert: true,
+//         presentBadge: true,
+//         presentSound: true,
+//         badgeNumber: 1,
+//       );
+//       await flutterLocalNotificationsPlugin.show(
+//         0,
+//         '$appName - Location Service',
+//         'Tracking your location to improve task updates and management.',
+//         NotificationDetails(iOS: iosPlatformChannelSpecifics),
+//       );
+//       if (!Get.isRegistered<LocationController>()) {
+//         locationController = Get.put(LocationController());
+//       }
+//       locationController.updateWorkerLocation();
+//     }
+//   });
+// }
+
+late ProjectController projectsController;
+late LocationController locationController;
+
+String? fcmToken;
+
+late CustomGetRequest getRequest;
+late CustomPostRequest postRequest;
+
+late LoginStorage loginStorage;
+
+final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
+    FlutterLocalNotificationsPlugin();
+// final bgService = FlutterBackgroundService();
+const String notificationId = 'your channel id';
+const String notificationDesc = 'Show notifications';
+const notiId = 393;
 
 Future<void> main() async {
+  HttpOverrides.global = MyHttpOverrides();
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  // Initialize Crashlytics and catch Flutter errors
+  FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterFatalError;
+  FlutterError.onError = (errorDetails) {
+    FirebaseCrashlytics.instance.recordFlutterFatalError(errorDetails);
+  };
+  // Pass all uncaught asynchronous errors that aren't handled by the Flutter framework to Crashlytics
+  PlatformDispatcher.instance.onError = (error, stack) {
+    FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+    return true;
+  };
+
+  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+
+  projectsController = Get.put(ProjectController(), permanent: true);
+  locationController = Get.put(LocationController(), permanent: true);
+
+  getRequest = CustomGetRequest();
+  postRequest = CustomPostRequest();
+  await Hive.initFlutter();
+  await Hive.openBox('login_hive');
+  await Hive.openBox('remindersBox');
+  loginStorage = LoginStorage();
+  FirebaseMessagingService().initialize();
+  await Alarm.init();
+
   runApp(const MyApp());
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
 
-  // This widget is the root of your application.
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  @override
+  initState() {
+    super.initState();
+    if (loginStorage.getUserId() != null) {
+      log("userId = ${loginStorage.getUserId()}");
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
+    SizeConfig().init(context);
+    return GetMaterialApp(
+      debugShowCheckedModeBanner: false,
+      builder: (context, child) {
+        return MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(.9)),
+          child: child!,
+        );
+      },
       theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+          primaryColor: appColor,
+          fontFamily: GoogleFonts.lato().fontFamily,
+          textTheme: GoogleFonts.mulishTextTheme(),
+          floatingActionButtonTheme:
+              const FloatingActionButtonThemeData(backgroundColor: appColor),
+          useMaterial3: false,
+          appBarTheme:
+              const AppBarTheme(iconTheme: IconThemeData(color: Colors.black))),
+      title: 'RGC RMS',
+      home: const SplashScreen(),
+      // home: AddProjectPage(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
-
+class MyHttpOverrides extends HttpOverrides {
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
-
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
-    return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
-      ), // This trailing comma makes auto-formatting nicer for build methods.
-    );
+  HttpClient createHttpClient(SecurityContext? context) {
+    return super.createHttpClient(context)
+      ..badCertificateCallback =
+          (X509Certificate cert, String host, int port) => true;
   }
 }
